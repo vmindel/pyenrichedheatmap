@@ -6,11 +6,15 @@ example data. Every step produces a plain pandas or matplotlib object you can in
 ## The four steps
 
 ```py
-b    = eh.bins(regions, upstream=1000, downstream=1000, bin_size=20)  # one row per bin
-vals = pm.gextract(["chec", "atac"], intervals=b, iterator=b)         # one value per bin
-mats = eh.matrices(vals, b)                                           # region x bin matrices
-rows = eh.arrange(mats["chec"], groups=eh.kmeans(mats, k=3))          # order and split
+w    = eh.windows(regions, upstream=1000, downstream=1000, bin_size=20, genome=pm.gintervals_all())
+arr  = pm.gextract_matrix(["chec", "atac"], w, iterator=20)
+mats = eh.matrices(arr, w, colnames=["chec", "atac"])
+rows = eh.arrange(mats["chec"], groups=eh.kmeans(mats, k=3))
 ```
+
+(For scaled variable-width bodies with `body_bins=` or bigWig files, use `eh.bins` +
+`pm.gextract(..., intervals=b, iterator=b)` or `eh.read_bigwig`, as shown with the
+example data below.)
 
 then draw with `eh.heatmap(mat, ax, rows)`, `eh.profile(mat, ax, rows)`,
 `eh.annotation(series, ax, rows)`, or all at once with `eh.plot(mats, rows)`.
@@ -61,9 +65,10 @@ print(len(b), "bins for", len(peaks), "peaks")
 
 ## Values
 
-With a misha database this is `pm.gextract(tracks, intervals=b, iterator=b)` (see
-[With pymisha](pymisha.md)); with bigWigs it is `eh.read_bigwig(paths, b)`. Here the
-example data stands in, returning the same layout:
+With a misha database, reference-point heatmaps and 1 bp footprints use `eh.windows` +
+`pm.gextract_matrix` while variable-width bodies use `eh.bins` + `pm.gextract(tracks,
+intervals=b, iterator=b)` (see [With pymisha](pymisha.md)); with bigWigs it is
+`eh.read_bigwig(paths, b)`. Here the example data stands in, returning the per-bin layout:
 
 ```python
 vals = eh.example_values(b, ["chec", "atac", "mnase", "k4me3"])

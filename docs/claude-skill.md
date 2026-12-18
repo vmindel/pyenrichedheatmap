@@ -3,8 +3,9 @@
 `pyenrichedheatmap` ships an
 [Agent Skill](https://docs.claude.com/en/docs/claude-code/skills) for
 [Claude Code](https://claude.com/claude-code) that teaches the agent how to use
-the library accurately: the bins -> extraction -> matrices data path, the pymisha
-workflow, row order and splits, and the drawing functions.
+the library accurately: the `eh.windows` / `eh.bins` -> extraction -> `eh.matrices` data
+path, the pymisha (`gextract_matrix` and `gextract`) workflow, 1 bp motif footprints,
+row order and splits, and the drawing functions.
 
 ## Install
 
@@ -36,8 +37,8 @@ reference files under `references/` so it uses minimal context until needed:
 
 | file | covers |
 |---|---|
-| `references/data-path.md` | `eh.bins` anchors, strand, scale-regions, chromosome edges; `eh.matrices`, `eh.read_bigwig`; matrix transforms |
-| `references/pymisha.md` | `gextract` with a bin table, several expressions, virtual tracks, NA fill, why not an integer iterator |
+| `references/data-path.md` | `eh.windows` & `eh.bins`, anchors (incl. 1 bp motif footprints & `anchor="body"`), strand, scale-regions, chromosome edges; `eh.matrices`, `eh.read_bigwig`; matrix transforms |
+| `references/pymisha.md` | `eh.windows` + `gextract_matrix` (primary), 1 bp motif footprints, `snap=`, virtual tracks, when to use `eh.bins` + `gextract` |
 | `references/ordering.md` | `eh.arrange`, `eh.score`, `eh.kmeans`, `eh.hclust` |
 | `references/figures.md` | `eh.heatmap`, `eh.profile`, `eh.annotation`, `eh.figure`, `eh.plot`, scales, downsampling |
 | `references/from-r.md` | R EnrichedHeatmap / ComplexHeatmap equivalents |
