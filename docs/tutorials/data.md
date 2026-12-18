@@ -1,8 +1,9 @@
 # Regions to matrices
 
 A heatmap row is a region; a column is a bin at a fixed offset from an anchor. This
-page covers how `eh.bins` places those bins, how values get into them, and what you
-can do with the resulting matrices.
+page covers how `eh.windows` (for fixed-width windows / `pymisha.gextract_matrix`) and
+`eh.bins` (for per-bin tables / scale-regions / `read_bigwig`) place those bins, how
+values get into them, and what you can do with the resulting matrices.
 
 ```python
 import numpy as np
@@ -13,7 +14,41 @@ genome = eh.example_genome()
 peaks = eh.example_peaks()
 ```
 
-## The bin table
+## Fixed-width windows (`eh.windows`)
+
+For reference-point heatmaps and 1 bp motif footprints with `pymisha.gextract_matrix`,
+`eh.windows` returns one fixed-width row per in-bounds region (`chrom, start, end,
+region, minus`) instead of expanding every bin:
+
+```python
+motifs = pd.DataFrame(
+    {"chrom": ["chr1", "chr1"], "start": [10_000, 20_000], "end": [10_015, 20_015],
+     "strand": ["+", "-"]},
+    index=["m_plus", "m_minus"],
+)
+w = eh.windows(motifs, upstream=100, downstream=100, bin_size=1, anchor="body", genome=genome)
+print(w)
+```
+
+```text
+  chrom  start    end   region  minus
+0  chr1   9900  10115   m_plus  False
+1  chr1  19900  20115  m_minus   True
+```
+
+- `eh.matrices(arr, w, colnames=[...])` (or `eh.matrix(arr, w, name=...)` for a single 2D
+  array) reverses minus-strand rows `::-1` so plus and minus strands align 5' -> 3' to
+  the exact base pair, and restores any out-of-bounds regions as all-NaN rows.
+- `anchor="center"` mirrors midpoint rounding on the minus strand so even and odd region
+  widths align identically across strands; pass `centered=True` with an odd `bin_size`
+  (such as `bin_size=1`) for an extra middle bin on the centre base.
+- `anchor="body"` keeps a fixed-width motif body intact (`[start - upstream, end +
+  downstream)` on `+`, flanks swapped on `-`) with guides at both body edges; use
+  `anchor="start"` for mixed-width motif tables in one `gextract_matrix` call.
+- `strand=` accepts a column name (default `"strand"`), any 1D sequence/Series of
+  `"+"`/`"-"` or `1`/`-1` (e.g. a custom orientation), or `None` to disable flipping.
+
+## The bin table (`eh.bins`)
 
 `eh.bins` returns one row per bin. Coordinates are 0-based, half-open, as in BED and
 misha. `region` is the row identifier (the DataFrame index, or `id=<column>`) and `bin`
@@ -39,7 +74,8 @@ print(b.sort_values(["region", "bin"]).groupby("region").head(2))
 
 - **Anchors.** `anchor="center"` (default), `"start"` or `"end"`. Start and end are
   strand-aware: `"start"` is the 5' end, so it is the TSS for a table of genes on
-  either strand. The centre is `(start + end) // 2`.
+  either strand. `"center"` mirrors midpoint rounding on the minus strand so odd and even
+  widths align identically across strands.
 - **Strand.** A `strand` column with `"+"`/`"-"` (BED) or `1`/`-1` (misha) is honoured;
   minus-strand bins are numbered from the genomic right, so `bin` 0 is always the most
   upstream bin and the matrix is oriented 5' to 3' with no flipping afterwards.
@@ -87,9 +123,10 @@ raises rather than guess an order.
 
 | source | call |
 |---|---|
-| misha database | `pm.gextract(exprs, intervals=b, iterator=b, colnames=[...])` |
+| misha database (reference-point / 1 bp footprints) | `w = eh.windows(...)`; `arr = pm.gextract_matrix(exprs, w, iterator=B)`; `eh.matrices(arr, w, colnames=[...])` |
+| misha database (scale-regions / per-bin table) | `b = eh.bins(...)`; `vals = pm.gextract(exprs, intervals=b, iterator=b, colnames=[...])`; `eh.matrices(vals, b)` |
 | bigWig files | `eh.read_bigwig({"atac": "atac.bw", "chec": "chec.bw"}, b)` |
-| your own code | any DataFrame with value columns and `intervalID` |
+| your own code | any DataFrame with value columns and `intervalID` (with `eh.bins`), or 2D/3D ndarray (with `eh.windows`) |
 | example data | `eh.example_values(b, ["chec", "atac"])` |
 
 `eh.read_bigwig` averages base-pair values within each bin (`agg="sum"`, `"max"` or
@@ -126,7 +163,7 @@ print(m.to_dataframe().iloc[:2, 48:52])
           -30.0  -10.0   10.0   30.0
 name
 peak0000  0.695  0.382  0.121  0.054
-peak0001  1.624  0.297  1.604  0.269
+peak0001  1.365  1.873  0.082  0.061
 ```
 
 | method | does |

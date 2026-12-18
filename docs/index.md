@@ -9,9 +9,9 @@ DataFrames, drawn on matplotlib axes. The layout follows R's
 import pymisha as pm
 import enriched_heatmap as eh
 
-b = eh.bins(peaks, upstream=1000, downstream=1000, bin_size=20, genome=pm.gintervals_all())
-vals = pm.gextract(["chec.msn2", "atac.wt"], intervals=b, iterator=b, colnames=["msn2", "atac"])
-mats = eh.matrices(vals, b)
+w = eh.windows(peaks, upstream=1000, downstream=1000, bin_size=20, snap=20, genome=pm.gintervals_all())
+arr = pm.gextract_matrix(["chec.msn2", "atac.wt"], w, iterator=20)
+mats = eh.matrices(arr, w, colnames=["msn2", "atac"])
 
 rows = eh.arrange(mats["msn2"], groups=eh.kmeans(mats, k=3))
 fig, grid = eh.plot(mats, rows=rows, annotations={"class": peaks["class"]})
@@ -19,10 +19,11 @@ fig, grid = eh.plot(mats, rows=rows, annotations={"class": peaks["class"]})
 
 ![Overview](images/overview.png)
 
-- **Tables in.** `eh.bins` turns regions into one row per bin, anchored to each region
-  and oriented by strand. Any extraction that returns a value per bin fills it:
-  `gextract` with your own expressions and virtual tracks, `eh.read_bigwig`, or your
-  own code. `eh.matrices` pivots the result.
+- **Windows or bins in.** `eh.windows` turns regions into one fixed-width window per
+  region for `pymisha.gextract_matrix` (fast, chunked, ideal for reference-point
+  heatmaps and 1 bp motif footprints); `eh.bins` expands one row per bin for
+  variable-width scaled bodies (`body_bins=`), `gextract`, or `eh.read_bigwig`.
+  `eh.matrices` orients minus-strand rows 5' -> 3' and wraps either into matrices.
 - **Functions on axes.** `eh.heatmap`, `eh.profile` and `eh.annotation` each draw one
   panel on an axes you provide, so any matplotlib layout works. `eh.figure` and
   `eh.plot` cover the usual one.

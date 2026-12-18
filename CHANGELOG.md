@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `windows(...)`: one fixed-width, in-bounds window per valid region (`chrom, start, end,
+  region, minus`) for `pymisha.gextract_matrix`. Handles asymmetric flanks, strand
+  mirroring (with exact 0 bp +/- alignment for both even and odd motif widths),
+  `anchor="body"` for fixed-width motif bodies with guides at both edges, `snap=` grid
+  alignment, `centered=True` without `snap=` for odd `bin_size` (e.g. 1 bp footprints),
+  and custom `strand=` columns or 1D sequences/Series.
+- `matrices(arr, windows, colnames=...)` and `matrix(arr, windows, name=...)` accept 2D/3D
+  NumPy arrays from `pymisha.gextract_matrix` (including single-expression 2D arrays) or
+  dicts of 2D arrays, reversing minus-strand rows 5' -> 3' and restoring out-of-bounds
+  regions as NaN rows. `colnames=` is also accepted on DataFrame inputs as an alias of
+  `columns=`.
+- `bins(..., centered=True)` and custom `strand=` sequences/Series, matching `windows`.
+- `plot(anchor_labels=)`: forward anchor tick labels (scalar, `(start, end)` tuple, or
+  dict keyed by column name) to `heatmap`.
+
+### Fixed
+
+- **(breaking)** `bins(..., anchor="center")` now mirrors the midpoint rounding on the
+  minus strand (`(start + end + 1) // 2` when uncentred, `(start + max(start, end - 1)) // 2`
+  when centred), fixing a 1 bp +/- strand shift on odd-width regions (uncentred) and
+  even-width regions (centred). Non-default missing `strand="col"` names now raise
+  `KeyError` instead of being silently ignored, and boolean `strand` inputs are rejected.
+- `profile(..., xticks=False)` no longer overwrites custom `anchor_labels` on a shared-x
+  `heatmap` axes below it (and now also accepts `anchor_labels=` for standalone profiles).
+
 ## 0.5.0
 
 ### Added

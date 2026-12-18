@@ -5,10 +5,12 @@ DataFrames, drawn on matplotlib axes.
 
 **Documentation: <https://vmindel.github.io/pyenrichedheatmap/>**
 
-The data path is three tables. `eh.bins` turns regions into one row per bin, anchored
-to each region and oriented by strand. Anything that returns one value per bin fills
-it; with pymisha that is `gextract` using the bin table as both scope and iterator.
-`eh.matrices` pivots the result into region x bin matrices.
+The data path is three steps, using plain tables and arrays. For fixed-width
+reference-point heatmaps and 1 bp motif footprints, `eh.windows` builds one window per
+region (oriented by strand), `pymisha.gextract_matrix` extracts a NumPy array directly,
+and `eh.matrices` flips minus-strand rows 5' -> 3' into region x bin matrices. For
+variable-width scaled bodies (`body_bins=`) or bigWig files, `eh.bins` builds one row
+per bin for `gextract` or `eh.read_bigwig`.
 
 ![overview](docs/images/overview.png)
 
@@ -17,9 +19,9 @@ import pymisha as pm
 import enriched_heatmap as eh
 
 pm.gdb_init("/path/to/trackdb")
-b = eh.bins(peaks, upstream=1000, downstream=1000, bin_size=20, genome=pm.gintervals_all())
-vals = pm.gextract(["chec.msn2", "atac.wt"], intervals=b, iterator=b, colnames=["msn2", "atac"])
-mats = eh.matrices(vals, b)
+w = eh.windows(peaks, upstream=1000, downstream=1000, bin_size=20, snap=20, genome=pm.gintervals_all())
+arr = pm.gextract_matrix(["chec.msn2", "atac.wt"], w, iterator=20)
+mats = eh.matrices(arr, w, colnames=["msn2", "atac"])
 
 rows = eh.arrange(mats["msn2"], groups=eh.kmeans(mats, k=3))
 fig, grid = eh.plot(mats, rows=rows, annotations={"class": peaks["class"]})

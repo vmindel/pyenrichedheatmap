@@ -17,7 +17,7 @@ differences, `median`, `q90`), `anchor_labels` (`"TSS"` or `("TSS", "TES")`),
 
 `stat` (`mean`/`median`), `band` (None, `sem`, `ci`, `boot` with mean; `iqr`
 with median), `by_group=True` (one line per group, colours from `colors`,
-default tab10), `color` (single line), `ylim`, `legend`, `title`.
+default tab10), `color` (single line), `ylim`, `legend`, `anchor_labels`, `title`.
 
 ## eh.annotation(series_or_df, ax, rows, ...)
 
@@ -51,7 +51,7 @@ value or dict keyed by name: `cmap`, `center`, `vmin`, `vmax`. `shared=[["WT",
 "KO"]]` puts columns on one colour scale aligned to `rows` (consistent `vmin`/`vmax`/`center`
 across a shared group are honoured; conflicting values raise); `band`, `share_profile_y`, `colors`, `agg`,
 `width` (inches) and `widths` (relative factor per column, list in `mats` order
-or dict by name, default 1), `height`, `guides=False` (no dashed anchor lines), `pyplot=False` (plain Figure, not registered with pyplot, for
+or dict by name, default 1), `height`, `guides=False` (no dashed anchor lines), `anchor_labels` (`"TSS"`, `("5'", "3'")`, or dict by column name), `pyplot=False` (plain Figure, not registered with pyplot, for
 loops), `annotation_colors` (default Set2, laid over the labels of all categorical
 strips so a label keeps its colour across strips; a dict keyed by strip name gives each categorical strip its own palette),
 `annotation_kind` ("auto", "categorical" or "numeric", value or dict keyed by strip name; e.g. integer cluster codes as categories),

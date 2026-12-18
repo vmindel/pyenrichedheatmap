@@ -2,7 +2,7 @@
 
 | R | eh |
 |---|---|
-| `normalizeToMatrix(sig, target, extend=1000, w=20)` | `b = eh.bins(target, 1000, 1000, 20)`; extract; `eh.matrices(vals, b)` |
+| `normalizeToMatrix(sig, target, extend=1000, w=20)` | `w = eh.windows(target, 1000, 1000, 20)`; `pm.gextract_matrix(...)`; `eh.matrices(arr, w, colnames=...)` (or `eh.bins` + `gextract` / `eh.read_bigwig`) |
 | scale-regions target, `target_ratio` | `eh.bins(..., body_bins=n)` |
 | `mean_mode`, `value_column` | the extraction: misha vtrack `func=` or `eh.read_bigwig(agg=)` |
 | `smooth = TRUE` | `mat.smooth(sigma)` |

@@ -1,67 +1,86 @@
 # Regions to matrices
 
-## eh.bins
+## eh.windows (fixed-width windows for `pm.gextract_matrix`)
+
+```python
+w = eh.windows(regions, upstream=1000, downstream=1000, bin_size=20,
+               anchor="center", genome=None, id=None,
+               cols=("chrom", "start", "end"), strand="strand",
+               snap=None, centered=None)
+# -> DataFrame chrom, start, end, region, minus (one row per in-bounds region)
+```
+
+- Every row has uniform width `n_bins * bin_size` and lies inside `[0, chrom_len]`
+  (out-of-bounds windows are omitted from `w` so `gextract_matrix` never errors, and
+  restored as all-NaN rows by `eh.matrices` / `eh.matrix`).
+- `anchor`:
+  - `"center"`: strand-mirrored midpoint (`(s+e)//2` on `+`, `(s+e+1)//2` on `-` when
+    uncentred; `(s+e)//2` on `+`, `(s+max(s, e-1))//2` on `-` when `centered=True`).
+    Guarantees 0 bp `+/-` shift for both odd and even widths.
+  - `"start"`: 5' end (`start` on `+`, `end` on `-`; ideal for mixed-width motif tables
+    in one `gextract_matrix` call).
+  - `"end"`: 3' end.
+  - `"body"`: fixed-width motif/feature body plus flanks (`[start - upstream, end +
+    downstream)` on `+`, flanks swapped on `-`). All regions must share one positive
+    width divisible by `bin_size`; produces a `scale_regions` matrix with guides at `0`
+    and width.
+- `strand=`: column name (default `"strand"` — missing default treats all as `+`, missing
+  custom column raises `KeyError`), a 1D sequence/Series of `"+"`/`"-"` or `1`/`-1`
+  (booleans rejected), or `None` for unflipped genomic orientation.
+- `snap=n`: aligns windows to a fixed-bin track's stored grid (see `references/pymisha.md`),
+  implies `centered=True`, `bin_size` must be an odd multiple of `n`.
+- `centered=True` (without `snap=`): adds a middle bin centred on the anchor base
+  (`bin_size` must be odd, e.g. `bin_size=1` for odd-width motifs or 1 bp summits).
+
+## eh.bins (per-bin table for scale-regions, `gextract`, or `read_bigwig`)
 
 ```python
 b = eh.bins(regions, upstream=1000, downstream=1000, bin_size=20,
             anchor="center", body_bins=None, genome=None, id=None,
-            cols=("chrom", "start", "end"), strand="strand", snap=None)
+            cols=("chrom", "start", "end"), strand="strand", snap=None,
+            centered=None)
 # -> DataFrame chrom, start, end, region, bin (one row per bin)
 ```
 
 - `upstream`/`downstream` must be multiples of `bin_size` (ValueError).
-- `anchor`: `"center"` = `(start + end) // 2`; `"start"` = 5' end (TSS for
-  genes: `start` on +, `end` on -); `"end"` = 3' end. No `"tss"` alias.
-- Bins are anchored per region, **not** on a genome-wide grid.
-- Minus-strand rows: `bin` 0 is the genomic right end. The matrix is oriented
-  5' -> 3' already. `strand=None` treats all rows as +.
-- `body_bins=n` -> scale-regions: `upstream//bin_size` flank bins, `n` body
-  bins of equal fractional width, `downstream//bin_size` flank bins. Bodies
-  shorter than `n` bp are sampled at 1 bp; zero-length bodies have no body bins.
-- `genome=` (dict or a table like `pm.gintervals_all()`): bins past chromosome
-  ends are dropped and region chromosome names are mapped with/without `chr`.
-  A chromosome absent from `genome` raises KeyError: filter those regions
-  first. Without `genome` only bins before 0 are dropped, and pymisha will
-  error on bins past a chromosome end.
-- Duplicate region identifiers raise ValueError; `reset_index()` or `id=`.
-- `snap=n` (reference-point only) lines bins up with a fixed-bin track's stored
-  grid (see `references/pymisha.md`) and makes the layout **centred**: an extra
-  middle bin holds the stored bin containing the anchor base on both strands, so
-  `upstream/bin_size + 1 + downstream/bin_size` bins, x = 0 is the middle of that
-  bin, `x_extent` is `(-upstream - bin_size/2, downstream + bin_size/2)`.
-  `bin_size` must be an odd multiple of `n` (ValueError otherwise).
+- `anchor`: `"center"` (strand-mirrored), `"start"` (5' end / TSS), `"end"` (3' end). No `"tss"` alias.
+- Minus-strand rows: `bin` 0 is the genomic right end (matrix is already 5' -> 3').
+- `body_bins=n` -> scale-regions: `upstream//bin_size` flank bins, `n` body bins of equal
+  fractional width, `downstream//bin_size` flank bins. Bodies shorter than `n` bp are
+  sampled at 1 bp; zero-length bodies have no body bins.
+- `genome=` (dict or `pm.gintervals_all()`): bins past chromosome ends are dropped and
+  chrom names are matched with/without `chr`. Unknown chrom raises `KeyError`.
+- Duplicate region identifiers raise `ValueError`; `reset_index()` or `id=`.
 
 ## Filling values
 
-Any DataFrame with one row per bin works if it has `region` + `bin` columns,
-or `intervalID` (1-based row of `b`), or `start`/`end` identical to `b` row
-for row. Anything else raises instead of guessing.
-
 ```python
-vals = pm.gextract(exprs, intervals=b, iterator=b, colnames=names)  # misha
-vals = eh.read_bigwig({"atac": "atac.bw", "chec": "chec.bw"}, b)      # bigWig
-vals = eh.example_values(b, ["chec", "atac"])                         # toy data
+arr  = pm.gextract_matrix(exprs, w, iterator=bin_size)               # with eh.windows
+vals = pm.gextract(exprs, intervals=b, iterator=b, colnames=names)   # with eh.bins
+vals = eh.read_bigwig({"atac": "atac.bw", "chec": "chec.bw"}, b)     # with eh.bins
+vals = eh.example_values(b, ["chec", "atac"])                        # toy data
 ```
 
-`eh.read_bigwig(paths, bins, agg="mean")`: `agg` in mean/sum/max/min; mean
-ignores bp with no data; a bin with none is NaN. Needs pyBigWig.
+`eh.read_bigwig(paths, bins, agg="mean")`: `agg` in mean/sum/max/min; mean ignores bp
+with no data; a bin with none is NaN. Needs pyBigWig.
 
 ## eh.matrices / eh.matrix
 
 ```python
-mats = eh.matrices(vals, b)              # dict column -> NormalizedMatrix
-m = eh.matrix(vals, b, value="atac")     # one column; value optional if only one
+mats = eh.matrices(arr, w, colnames=["dbd", "wt"])   # 2D/3D ndarray (or dict of 2D arrays) + windows
+m    = eh.matrix(arr2d, w, name="atac")              # single 2D array + windows
+
+mats = eh.matrices(vals, b)                          # long DataFrame + bins
+m    = eh.matrix(vals, b, value="atac")              # one column; value optional if only one
 ```
 
-- Value columns = every column except chrom/start/end/intervalID/region/bin.
-- Rows follow the region order given to `eh.bins`; missing bins are NaN. Dropping
-  rows from `b` only turns those bins into NaN while keeping every original region;
-  to subset regions, filter `regions` before `eh.bins` or pass `index=` to
-  `eh.arrange`. Duplicate or NaN `intervalID` or `(region, bin)` entries raise ValueError.
-- "lost its layout" ValueError: `b` was rebuilt, merged/concatenated (pandas 2.x
-  drops `attrs` there) or written to disk (CSV/parquet). Rebuild it with `eh.bins`.
-- `eh.matrices(..., dtype=np.float64)` for raw counts above 16.7 million; the default
-  float32 is exact only up to 2**24.
+- With `windows`: reverses minus-strand rows `::-1`, places rows by `w["region"]`,
+  restores out-of-bounds regions as NaN rows. Handles 2D arrays from single-expression
+  `gextract_matrix(["e"], w)` cleanly when `colnames` has 1 name.
+- With `bins`: value columns = every column except chrom/start/end/intervalID/region/bin.
+  Rows placed by `region`+`bin`, `intervalID`, or row-for-row `start`/`end`.
+- "lost its layout" ValueError: `w`/`b` was rebuilt or saved/reloaded (dropping `.attrs`).
+- `dtype=np.float64` for raw counts above 16.7 million (default `float32`).
 
 ## NormalizedMatrix
 

@@ -6,7 +6,7 @@ matrices out, then drawing functions on axes you lay out.
 
 | R (EnrichedHeatmap / ComplexHeatmap) | here |
 |---|---|
-| `normalizeToMatrix(signal, target, extend = 1000, w = 20)` | `b = eh.bins(target, 1000, 1000, 20)`, extract, `eh.matrices(vals, b)` |
+| `normalizeToMatrix(signal, target, extend = 1000, w = 20)` | `w = eh.windows(target, 1000, 1000, 20)`, `pm.gextract_matrix(...)`, `eh.matrices(arr, w, colnames=...)` (or `eh.bins` + `gextract` / `eh.read_bigwig`) |
 | `target_ratio`, scale-regions targets | `eh.bins(..., body_bins=n)` |
 | `value_column`, `mean_mode = "w0"` / `"absolute"` | choose in the extraction: a misha virtual track (`func="avg"`, `"sum"`, `"max"`) or `eh.read_bigwig(..., agg=)` |
 | `smooth = TRUE` | `mat.smooth(sigma)` |

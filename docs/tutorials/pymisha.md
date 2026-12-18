@@ -2,11 +2,13 @@
 
 <!-- requires: pymisha -->
 
-The bin table from `eh.bins` is a misha intervals frame (`chrom, start, end` plus
-extra columns), so it goes straight into `gextract` as both the scope and the
-iterator. You keep full control of the extraction: any track expression, any virtual
-track, several expressions in one genome pass. This page runs against pymisha's
-bundled example database.
+For fixed-width reference-point heatmaps and 1 bp motif footprints, pair `eh.windows`
+with `pymisha.gextract_matrix`: `eh.windows` emits one in-bounds window per region
+(strand-mirrored, with optional grid snapping), `gextract_matrix` evaluates expressions
+directly into a NumPy array with automatic chunking, and `eh.matrices` reverses
+minus-strand rows 5' -> 3' into `NormalizedMatrix` objects. For variable-width
+scale-regions (`body_bins=`), `eh.bins` still builds one row per bin for `gextract`.
+This page runs against pymisha's bundled example database.
 
 ```python
 import numpy as np
@@ -37,32 +39,28 @@ print(f"{len(peaks)} peaks above {thr:.2f}")
 111 peaks above 0.34
 ```
 
-## Bins, then one gextract
+## Windows, then one `gextract_matrix`
 
 ```python
 genome = pm.gintervals_all()
-b = eh.bins(peaks, upstream=1000, downstream=1000, bin_size=50, genome=genome)
+w = eh.windows(peaks, upstream=1000, downstream=1000, bin_size=50, genome=genome)
 
-vals = pm.gextract(["dense_track", "np.log2(dense_track + 0.01)"], intervals=b, iterator=b,
-                   colnames=["dense", "log_dense"])
-print(vals.head(3))
+arr = pm.gextract_matrix(["dense_track", "np.log2(dense_track + 0.01)"], w, iterator=50)
+print(arr.shape)
 ```
 
 ```text
-  chrom  start    end  dense  log_dense  intervalID
-0  chr1  31625  31675   0.11  -3.058894           1
-1  chr1  31675  31725   0.07  -3.643856           2
-2  chr1  31725  31775   0.05  -4.058894           3
+(111, 40, 2)
 ```
 
-- `intervals=b, iterator=b` gives exactly one row per bin, with `intervalID` pointing
-  back to the row of `b`. Overlapping windows are fine: each bin is its own row.
-- Pass every expression to **one** `gextract` call; misha evaluates them in a single
-  genome pass, and `eh.matrices` returns one matrix per column.
-- `colnames=` names the columns, which become the matrix names.
+- `w` has one row per valid region (`chrom, start, end, region, minus`), not one row per
+  bin, and `gextract_matrix` chunks automatically inside `CONFIG["max_data_size"]`.
+- Pass every expression to **one** `gextract_matrix` call; misha evaluates them in a
+  single genome pass, and `eh.matrices(..., colnames=...)` wraps each slice into a
+  `NormalizedMatrix` (also accepting a 2D array when given one expression).
 
 ```python
-mats = eh.matrices(vals, b)
+mats = eh.matrices(arr, w, colnames=["dense", "log_dense"])
 print(mats["dense"])
 ```
 
@@ -70,24 +68,23 @@ print(mats["dense"])
 NormalizedMatrix(shape=(111, 40), mode='reference_point', upstream=1000, downstream=1000, bin_size=50 name='dense')
 ```
 
-## Virtual tracks choose the per-bin aggregation
+## Virtual tracks and `snap=` for fixed-bin tracks
 
-With an interval iterator, each heatmap bin gets a value computed from the track's
-stored bins that it touches. A plain track name gives their mean; a virtual track
-picks another aggregator, e.g. the sum for count data (ChEC, ATAC, MNase cuts):
+Each bin gets a value computed from the track's stored bins that it touches. A plain
+track name gives their mean; a virtual track picks another aggregator, e.g. the sum for
+count data (ChEC, ATAC, MNase cuts):
 
 ```python
 pm.gvtrack_create("dense_sum", "dense_track", func="sum")
 pm.gvtrack_create("dense_max", "dense_track", func="max")
-vals = pm.gextract(["dense_track", "dense_sum", "dense_max"], intervals=b, iterator=b)
-print(vals.iloc[:3, 3:])
+vt_arr = pm.gextract_matrix(["dense_track", "dense_sum", "dense_max"], w, iterator=50)
+print(np.round(vt_arr[0, :3, :], 3))
 ```
 
 ```text
-   dense_track  dense_sum  dense_max  intervalID
-0         0.11       0.22       0.12           1
-1         0.07       0.14       0.12           2
-2         0.05       0.10       0.08           3
+[[0.11 0.22 0.12]
+ [0.07 0.14 0.12]
+ [0.05 0.1  0.08]]
 ```
 
 Stored bins are **not weighted by overlap**. `dense_track` is stored in 50 bp bins; a
@@ -106,63 +103,52 @@ print(pm.gextract(["dense_track", "dense_sum"], intervals=probe, iterator=probe)
 0         0.05        0.1
 ```
 
-So for a fixed-bin track, make `bin_size` an odd multiple of the stored bin size
-(usually equal to it) and pass `snap=` (the stored bin size) to `eh.bins`. Every
-heatmap bin then covers whole stored bins, and sums are exact. The layout becomes
-centred: an extra middle bin holds the stored bin containing each region's anchor
-base, on either strand, so there are `upstream/bin_size + 1 + downstream/bin_size`
-bins and x = 0 is the middle of the anchor bin:
+For a fixed-bin track, make `bin_size` an odd multiple of the stored bin size (usually
+equal to it) and pass `snap=` (the stored bin size) to `eh.windows`. Every heatmap bin
+then covers whole stored bins, sums are exact, and when `bin_size == snap` every window
+start is a multiple of `iterator`, keeping `gextract_matrix` on its fast native path.
+The layout becomes centred (`upstream/bin_size + 1 + downstream/bin_size` bins, x = 0
+at the middle of the anchor bin):
 
 ```python
-snapped = eh.bins(peaks, upstream=1000, downstream=1000, bin_size=50, snap=50, genome=genome)
-print((snapped.start % 50 == 0).all())
+snapped = eh.windows(peaks, upstream=1000, downstream=1000, bin_size=50, snap=50, genome=genome)
+print((snapped.start % 50 == 0).all(), snapped.shape)
 ```
 
 ```text
-True
+True (111, 5)
 ```
-
-Each anchor sits within half a stored bin of x = 0, with no bias to either side or
-between strands. Without `snap`, a stored bin straddling two heatmap bins is counted
-in both.
 
 Shifted views (`sshift=`/`eshift=`), PWM scores (`func="pwm"`) and distances to an
 interval set (`func="distance"`) work the same way: define the virtual track, extract
 it by name. Sparse tracks are NaN where nothing is stored; fill inside the expression
 if zeros are meant, e.g. `"np.where(np.isnan(sparse_track), 0, sparse_track)"`.
 
-## Do not tile with an integer iterator
+## Stranded regions and 1 bp motif footprints
 
-`gextract(expr, intervals=windows, iterator=50)` tiles from the **chromosome start**,
-not from each window's start. A window starting at 1,037 gets bins at 1,037-1,050,
-1,050-1,100, 1,100-1,150, ..., so bins are misaligned between regions and the first and
-last are partial:
+`pymisha.gextract_matrix` ignores `strand` and always returns columns left-to-right.
+`eh.windows` handles strand alignment before extraction: on minus-strand rows it swaps
+`upstream` and `downstream` and mirrors the anchor point, and `eh.matrices` / `eh.matrix`
+reverses those rows `::-1`. Plus and minus strands align to the exact base pair for both
+odd and even motif widths:
 
-```python
-w = pd.DataFrame({"chrom": ["chr1"], "start": [1037], "end": [1337]})
-print(pm.gextract("dense_track", intervals=w, iterator=50)[["start", "end"]].T.to_numpy())
-```
-
-```text
-[[1037 1050 1100 1150 1200 1250 1300]
- [1050 1100 1150 1200 1250 1300 1337]]
-```
-
-`eh.bins` avoids this by listing every bin; the cost is a longer interval table (20,000
-regions x 200 bins is 4 million rows, which `gextract` handles in seconds).
-
-## Stranded regions
-
-misha interval sets carry strand as `1`/`-1`; `eh.bins` reads it directly. Here the
-example annotations, anchored at their 5' ends:
+- **`anchor="start"`**: 5'-aligned (`x = 0` is base 0 of the motif, `[0, L)` is the motif
+  on both strands). All motif families share one window width, so mixed-width motif tables
+  run in a single `gextract_matrix` call.
+- **`anchor="body"`**: for a single fixed-width motif (e.g. 15 bp GRE), builds
+  `[start - upstream, end + downstream)` on `+` (flanks swapped on `-`) and puts vertical
+  guides at both motif edges (`0` and `L`).
+- **`anchor="center"`** (optionally with `centered=True` for an odd `2W + 1` window
+  centred on the middle base of an odd-width motif or 1 bp summit): pass a custom
+  `strand=` column or 1D array to flip by partner-motif side rather than genomic strand.
 
 ```python
 ann = pm.gintervals_load("annotations")
 print(ann[["chrom", "start", "end", "strand"]].head(4))
 
-tss = eh.bins(ann, upstream=500, downstream=500, bin_size=50, anchor="start", genome=genome)
-around = eh.matrix(pm.gextract("dense_track", intervals=tss, iterator=tss), tss)
-print(around.shape)
+tss = eh.windows(ann, upstream=500, downstream=500, bin_size=50, anchor="start", genome=genome)
+around = eh.matrix(pm.gextract_matrix("dense_track", tss, iterator=50), tss, name="dense")
+print(around.shape, int(np.isnan(around.values).all(axis=1).sum()))
 ```
 
 ```text
@@ -171,10 +157,47 @@ print(around.shape)
 1  chr1   2500  2600       1
 2  chr2     20  2000       1
 3  chr2   3000  8000      -1
-(8, 20)
+(8, 20) 2
 ```
 
-Regions near a chromosome start lose their upstream bins; those cells are NaN.
+Windows that extend past a chromosome edge are omitted from `tss` (so `gextract_matrix`
+never errors) and restored as all-NaN rows in `around`, keeping `region_index` aligned
+to `ann`.
+
+Typical 1 bp motif footprinting workflow (e.g. ChEC-seq / ATAC cut tracks):
+
+```py
+# Mixed motifs (different widths) in one call, 5'-aligned at x = 0:
+w = eh.windows(motifs, upstream=100, downstream=120, bin_size=1, anchor="start", genome=pm.gintervals_all())
+arr = pm.gextract_matrix(list(exprs_bp.values()), w, iterator=1)
+mats = eh.matrices(arr, w, colnames=exprs_bp.keys())
+
+# Single fixed-width motif (e.g. 15 bp GRE) with guides at 5' and 3' edges:
+gre = motifs[motifs["simple_name"] == "GRE(NR),IR3"]
+w_gre = eh.windows(gre, upstream=100, downstream=100, bin_size=1, anchor="body", genome=pm.gintervals_all())
+mats_gre = eh.matrices(pm.gextract_matrix(list(exprs_bp.values()), w_gre, iterator=1),
+                       w_gre, colnames=exprs_bp.keys())
+
+# Verify +/- alignment directly on the average metaprofile:
+eh.profile(mats_gre["wt"], ax, rows=eh.arrange(mats_gre["wt"], groups=gre["strand"]))
+```
+
+## Scale-regions (`eh.bins` + `gextract`)
+
+Because `gextract_matrix` requires every window to have the same width, use `eh.bins`
+with `pm.gextract(..., intervals=b, iterator=b)` when scaling variable-width bodies
+(`body_bins=`), or when you want partial bins near chromosome ends kept instead of
+dropping the whole window:
+
+```python
+b = eh.bins(ann, upstream=500, downstream=500, bin_size=50, body_bins=10, genome=genome)
+body_mat = eh.matrix(pm.gextract("dense_track", intervals=b, iterator=b), b)
+print(body_mat)
+```
+
+```text
+NormalizedMatrix(shape=(8, 30), mode='scale_regions', upstream=500, downstream=500, bin_size=50, target_bins=10 name='dense_track')
+```
 
 ## To a figure
 
@@ -188,7 +211,6 @@ fig, grid = eh.plot({"dense_track": mats["dense"]}, rows=rows, band="sem", heigh
 ## Coordinates and names
 
 - misha and this package are both 0-based, half-open. Never add or subtract 1.
-- `gextract` reports the database's chromosome names (`chr1` here even if the regions
-  said `1`); `eh.matrices` matches by `intervalID`, so names never need to agree.
-- Keep `gmultitasking` on: row order in the `gextract` output does not matter, because
-  rows are placed by `intervalID`.
+- `eh.windows` / `eh.bins` normalize chromosome prefixes against `genome=pm.gintervals_all()`.
+- Keep `gmultitasking` on: `gextract_matrix` preserves window row order and `eh.matrices`
+  matches `eh.bins` rows by `intervalID`.

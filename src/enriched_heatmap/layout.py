@@ -367,6 +367,7 @@ def plot(
     annotation_colorbar: bool = True,
     annotation_kind: StripKind | Mapping[str, StripKind] = "auto",
     guides: bool = True,
+    anchor_labels: str | tuple[str, str] | Mapping[str, str | tuple[str, str]] | None = None,
     pyplot: bool = True,
 ) -> tuple[Figure, Grid]:
     """The standard figure in one call: one heatmap column per matrix.
@@ -431,6 +432,8 @@ def plot(
         ``{"cluster": "categorical"}`` draws integer cluster codes as discrete colours.
     guides : bool
         Dashed reference lines at the anchor (and body end) in heatmaps and profiles.
+    anchor_labels : str, (str, str), or dict keyed by column name, optional
+        Passed to :func:`heatmap`, e.g. ``"TSS"`` or ``("5'", "3'")``.
     pyplot : bool
         See :func:`figure`; pass ``False`` to build many figures without leaking them.
 
@@ -453,6 +456,7 @@ def plot(
     _validate_dict_keys(center, names, "center")
     _validate_dict_keys(vmin, names, "vmin")
     _validate_dict_keys(vmax, names, "vmax")
+    _validate_dict_keys(anchor_labels, names, "anchor_labels")
     _validate_dict_keys(annotation_cmap, ann_names, "annotation_cmap")
     _validate_dict_keys(annotation_vmin, ann_names, "annotation_vmin")
     _validate_dict_keys(annotation_vmax, ann_names, "annotation_vmax")
@@ -560,6 +564,7 @@ def plot(
                 vmax=hi,
                 q=q,
                 agg=agg,
+                anchor_labels=_pick(anchor_labels, name),
                 guides=guides,
                 title=None if profile else name,
             )

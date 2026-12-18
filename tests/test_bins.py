@@ -384,7 +384,7 @@ def test_public_names_are_not_modules():
     # eh.bins / eh.matrix are functions, so their modules must not share the name
     import importlib
 
-    for name in ("bins", "matrix"):
+    for name in ("bins", "matrix", "windows"):
         with pytest.raises(ImportError):
             importlib.import_module(f"enriched_heatmap.{name}")
 
@@ -709,4 +709,418 @@ def test_read_bigwig_paths_validation_and_chrom_end_nan_parity(tmp_path):
     v_empty = eh.read_bigwig({"sig": path}, b_raw.iloc[0:0])
     assert list(v_empty.columns) == ["chrom", "start", "end", "sig", "intervalID"]
     assert len(v_empty) == 0
+
+
+# ---------------------------------------------------------------------------
+# eh.windows + gextract_matrix array path and exact +/- motif footprint alignment
+# ---------------------------------------------------------------------------
+def _sample_1bp_windows(w: pd.DataFrame, signal_by_pos: np.ndarray) -> np.ndarray:
+    """Mock 1 bp gextract_matrix over genomic left-to-right [start, end) windows."""
+    if len(w) == 0:
+        width = int(w.attrs["enriched_heatmap"]["n_bins"])
+        return np.empty((0, width), dtype=np.float64)
+    starts = w["start"].to_numpy(dtype=np.int64)
+    ends = w["end"].to_numpy(dtype=np.int64)
+    width = int(ends[0] - starts[0])
+    assert np.all(ends - starts == width)
+    idx = starts[:, None] + np.arange(width)[None, :]
+    return signal_by_pos[idx]
+
+
+@pytest.mark.parametrize("motif_len", [1, 7, 10, 12, 15])
+@pytest.mark.parametrize("flanks", [(20, 20), (15, 25), (30, 10)])
+@pytest.mark.parametrize(
+    "anchor,centered",
+    [
+        ("start", False),
+        ("start", True),
+        ("end", False),
+        ("end", True),
+        ("center", False),
+        ("center", True),
+        ("body", False),
+    ],
+)
+def test_footprint_plus_and_minus_strands_align_to_exact_bp(motif_len, flanks, anchor, centered):
+    """For any motif width (odd or even) and flanks (sym or asym), +/- strands align 0 bp."""
+    upstream, downstream = flanks
+    # Asymmetric synthetic 1 bp track: each motif sits in an isolated locus with an
+    # asymmetric 5'->3' footprint signature placed relative to the motif's strand.
+    genome_len = 2000
+    sig = np.zeros(genome_len, dtype=np.float64)
+    plus_start, plus_end = 400, 400 + motif_len
+    minus_start, minus_end = 1200, 1200 + motif_len
+
+    # Define a distinct asymmetric profile indexed by 5'->3' motif-relative position `pos`:
+    # pos = 0 is the 5' first base; pos = motif_len - 1 is the 3' last base.
+    rel_offsets = np.arange(-50, motif_len + 50)
+    pattern = np.sin(rel_offsets * 0.37) + 0.05 * rel_offsets
+    pattern[rel_offsets == -5] = 10.0
+    pattern[rel_offsets == 0] = 25.0
+    pattern[rel_offsets == motif_len - 1] = -7.0
+    pattern[rel_offsets == motif_len + 3] = 15.0
+
+    sig[plus_start + rel_offsets] = pattern
+    sig[(minus_end - 1) - rel_offsets] = pattern
+
+    motifs = pd.DataFrame(
+        {
+            "chrom": ["chr1", "chr1"],
+            "start": [plus_start, minus_start],
+            "end": [plus_end, minus_end],
+            "strand": ["+", "-"],
+        },
+        index=["plus", "minus"],
+    )
+
+    w = eh.windows(
+        motifs,
+        upstream=upstream,
+        downstream=downstream,
+        bin_size=1,
+        anchor=anchor,
+        centered=True if centered else None,
+    )
+    assert list(w.columns[:3]) == ["chrom", "start", "end"]
+    arr = _sample_1bp_windows(w, sig)
+    m_win = eh.matrix(arr, w, name="chec", dtype=np.float64)
+
+    # Exact 0 bp alignment between + and - strands
+    np.testing.assert_allclose(m_win.loc["plus"].values, m_win.loc["minus"].values)
+
+    if anchor == "body":
+        assert m_win.mode == "scale_regions"
+        assert m_win.target_bins == motif_len
+        assert m_win.guide_positions() == [0.0, float(motif_len)]
+        # Motif 5' base sits at bin `upstream`, 3' base at `upstream + motif_len - 1`
+        assert m_win.values[0, upstream] == pytest.approx(25.0 if motif_len > 1 else -7.0)
+        assert m_win.values[0, upstream + motif_len - 1] == pytest.approx(-7.0)
+    else:
+        assert m_win.mode == "reference_point"
+        assert m_win.centered is centered
+        # Must match eh.bins bit-for-bit
+        b = eh.bins(
+            motifs,
+            upstream=upstream,
+            downstream=downstream,
+            bin_size=1,
+            anchor=anchor,
+            centered=True if centered else None,
+        )
+        vals = b[["chrom", "start", "end"]].assign(
+            chec=sig[b["start"].to_numpy()],
+            intervalID=np.arange(1, len(b) + 1),
+        )
+        m_bins = eh.matrix(vals, b, "chec", dtype=np.float64)
+        np.testing.assert_array_equal(m_win.values, m_bins.values)
+        assert m_win.x_extent == m_bins.x_extent
+
+
+def test_windows_mixed_width_motifs_and_custom_strand():
+    """Mixed-width motifs share one uniform window width with anchor='start' or 'center'."""
+    motifs = pd.DataFrame(
+        {
+            "chrom": ["chr1"] * 4,
+            "start": [500, 1500, 2500, 3500],
+            "end": [515, 1515, 2510, 3510],  # 15 bp GRE and 10 bp BATF
+            "strand": ["+", "-", "+", "-"],
+            "side": [1, -1, -1, 1],
+            "tf": ["GRE", "GRE", "BATF", "BATF"],
+        },
+        index=["g+", "g-", "b+", "b-"],
+    )
+    w = eh.windows(motifs, upstream=100, downstream=120, bin_size=1, anchor="start")
+    assert ((w["end"] - w["start"]) == 220).all()
+    assert w["minus"].tolist() == [False, True, False, True]
+    # On minus strand: genomic right is upstream (100), left is downstream (120) from end
+    assert w.loc[1, "start"] == 1515 - 120 and w.loc[1, "end"] == 1515 + 100
+
+    # Custom strand column, Series (reordered & superset), 1D array, and strand=None
+    w_side = eh.windows(motifs, upstream=50, downstream=50, bin_size=1, strand="side")
+    assert w_side["minus"].tolist() == [False, True, True, False]
+
+    reordered_s = pd.Series(
+        ["-", "+", "+", "-", "-"], index=["g+", "g-", "b+", "b-", "extra_id"]
+    )
+    w_ser = eh.windows(motifs, upstream=50, downstream=50, bin_size=1, strand=reordered_s)
+    assert w_ser["minus"].tolist() == [True, False, False, True]
+
+    w_arr = eh.windows(motifs, upstream=50, downstream=50, bin_size=1, strand=np.array([-1, 1, 1, -1]))
+    assert w_arr["minus"].tolist() == [True, False, False, True]
+
+    w_none = eh.windows(motifs, upstream=50, downstream=50, bin_size=1, strand=None)
+    assert w_none["minus"].tolist() == [False, False, False, False]
+    assert eh.matrix(np.ones((4, 100)), w_none).strand_oriented is False
+
+    # Missing custom strand column raises; missing default 'strand' treats all as +
+    with pytest.raises(KeyError, match="no 'missing_col'"):
+        eh.windows(motifs, strand="missing_col")
+    w_nocol = eh.windows(motifs.drop(columns="strand"), upstream=50, downstream=50, bin_size=1)
+    assert eh.matrix(np.ones((4, 100)), w_nocol).strand_oriented is False
+
+    # Boolean strand is rejected
+    with pytest.raises(ValueError, match="not booleans"):
+        eh.windows(motifs, strand=np.array([True, False, True, False]))
+    with pytest.raises(ValueError, match="not booleans"):
+        eh.windows(motifs.assign(strand=[True, False, True, False]))
+
+
+def test_windows_edges_reordering_and_matrices_colnames():
+    regs = pd.DataFrame(
+        {
+            "chrom": ["1", "1", "2", "1"],
+            "start": [50, 3000, 9950, 5000],  # row 0 < 0 left, row 2 > chr2 end
+            "end": [60, 3010, 9960, 5010],
+            "strand": ["+", "-", "+", "-"],
+        },
+        index=pd.Index(["edge_lo", "mid_minus", "edge_hi", "mid2_minus"], name="motif_id"),
+    )
+    w = eh.windows(regs, upstream=100, downstream=200, bin_size=50, genome=GENOME)
+    assert list(w["chrom"]) == ["chr1", "chr1"]
+    assert list(w["region"]) == ["mid_minus", "mid2_minus"]
+    assert len(w) == 2
+
+    # 3D array with colnames= (including dict.keys())
+    arr3 = np.arange(2 * 6 * 2, dtype=np.float64).reshape(2, 6, 2)
+    exprs = {"t1": "expr1", "t2": "expr2"}
+    mats = eh.matrices(arr3, w, colnames=exprs.keys())
+    assert list(mats) == ["t1", "t2"]
+    assert mats["t1"].shape == (4, 6)
+    assert mats["t1"].region_index.name == "motif_id"
+    assert mats["t1"].values.dtype == np.float32
+    assert np.isnan(mats["t1"].loc["edge_lo"].values).all()
+    assert np.isnan(mats["t1"].loc["edge_hi"].values).all()
+    # Both kept rows are minus strand -> columns reversed
+    np.testing.assert_array_equal(mats["t1"].loc["mid_minus"].values[0], arr3[0, ::-1, 0])
+    np.testing.assert_array_equal(mats["t2"].loc["mid2_minus"].values[0], arr3[1, ::-1, 1])
+
+    # 2D array with single-element colnames (matches pymisha 1-expression squeeze)
+    arr2 = arr3[:, :, 0]
+    m_dict = eh.matrices(arr2, w, colnames=["only"])
+    assert list(m_dict) == ["only"]
+    np.testing.assert_array_equal(m_dict["only"].values, mats["t1"].values)
+    assert list(eh.matrices(arr2, w, colnames="only")) == ["only"]
+
+    # Mapping of 2D arrays
+    m_map = eh.matrices({"a": arr3[:, :, 0], "b": arr3[:, :, 1]}, w)
+    np.testing.assert_array_equal(m_map["a"].values, mats["t1"].values)
+    np.testing.assert_array_equal(m_map["b"].values, mats["t2"].values)
+    assert list(eh.matrices({"a": arr3[:, :, 0], "b": arr3[:, :, 1]}, w, colnames=["b"])) == ["b"]
+
+    # eh.matrix on 2D and (N, L, 1) 3D arrays
+    m1 = eh.matrix(arr2, w, name="sig", dtype=np.float64)
+    assert m1.name == "sig" and m1.values.dtype == np.float64
+    np.testing.assert_array_equal(m1.values, mats["t1"].values)
+    assert eh.matrix(arr2, w).name == ""
+    assert eh.matrix(arr2, w, "pos_name").name == "pos_name"
+    np.testing.assert_array_equal(eh.matrix(arr2[:, :, None], w, name="s").values, m1.values)
+
+    # Reordered / copied / subsetted windows still place rows by region ID
+    w_rev = w.iloc[[1, 0]].copy()
+    arr_rev = arr2[[1, 0]]
+    np.testing.assert_array_equal(eh.matrix(arr_rev, w_rev).values, mats["t1"].values)
+    assert w.sort_values("start").attrs == w.attrs
+
+    # Empty & all-off-chromosome windows
+    w_all_oob = eh.windows(regs.iloc[[0, 2]], upstream=100, downstream=200, bin_size=50, genome=GENOME)
+    assert len(w_all_oob) == 0
+    m_oob = eh.matrix(np.empty((0, 6)), w_all_oob)
+    assert m_oob.shape == (2, 6) and np.isnan(m_oob.values).all()
+
+    w_zero = eh.windows(regs.iloc[0:0], upstream=100, downstream=100, bin_size=50)
+    assert eh.matrix(np.empty((0, 4)), w_zero).shape == (0, 4)
+
+
+def test_windows_and_matrices_validation():
+    r = _regions()
+    w = eh.windows(r, upstream=100, downstream=100, bin_size=50, genome=GENOME)
+    b = eh.bins(r, upstream=100, downstream=100, bin_size=50, genome=GENOME)
+    arr2 = np.ones((len(w), 4))
+    arr3 = np.ones((len(w), 4, 2))
+
+    # Window validation
+    with pytest.raises(ValueError, match="anchor"):
+        eh.windows(r, anchor="tss")
+    with pytest.raises(ValueError, match="odd"):
+        eh.windows(r, upstream=100, downstream=100, bin_size=20, centered=True)
+    with pytest.raises(ValueError, match="centered=False"):
+        eh.windows(r, upstream=100, downstream=100, bin_size=20, snap=20, centered=False)
+    with pytest.raises(ValueError, match="0 bins"):
+        eh.windows(r, upstream=0, downstream=0, bin_size=50)
+    with pytest.raises(ValueError, match="same width"):
+        eh.windows(r, upstream=50, downstream=50, bin_size=1, anchor="body")
+    same_w = r.assign(end=r["start"] + 15)
+    with pytest.raises(ValueError, match="multiple of"):
+        eh.windows(same_w, upstream=50, downstream=50, bin_size=10, anchor="body")
+    with pytest.raises(ValueError, match="snap"):
+        eh.windows(same_w, upstream=50, downstream=50, bin_size=1, anchor="body", snap=1)
+    with pytest.raises(ValueError, match="centered"):
+        eh.windows(same_w, upstream=50, downstream=50, bin_size=1, anchor="body", centered=True)
+    with pytest.raises(ValueError, match="positive width"):
+        eh.windows(r.assign(end=r["start"]), upstream=50, downstream=50, bin_size=1, anchor="body")
+    with pytest.raises(ValueError, match="at least one region"):
+        eh.windows(r.iloc[0:0], upstream=50, downstream=50, bin_size=1, anchor="body")
+
+    # Mismatched windows/bins vs array/DataFrame
+    with pytest.raises(ValueError, match=r"eh\.bins"):
+        eh.matrices(pd.DataFrame({"x": [1.0]}), w)
+    with pytest.raises(ValueError, match=r"eh\.bins"):
+        eh.matrix(pd.DataFrame({"x": [1.0]}), w)
+    with pytest.raises(ValueError, match=r"eh\.windows"):
+        eh.matrices(arr2, b, colnames=["x"])
+    with pytest.raises(ValueError, match=r"eh\.windows"):
+        eh.matrix(arr2, b)
+
+    # colnames & shape checks
+    with pytest.raises(ValueError, match="colnames"):
+        eh.matrices(arr3, w)
+    with pytest.raises(ValueError, match="2 track"):
+        eh.matrices(arr3, w, colnames=["only_one"])
+    with pytest.raises(ValueError, match="duplicate names"):
+        eh.matrices(arr3, w, colnames=["x", "x"])
+    with pytest.raises(ValueError, match="not both"):
+        eh.matrices(arr2, w, columns=["x"], colnames=["x"])
+    with pytest.raises(ValueError, match="rows"):
+        eh.matrices(np.ones((len(w) + 1, 4)), w, colnames=["x"])
+    with pytest.raises(ValueError, match="iterator="):
+        eh.matrices(np.ones((len(w), 5)), w, colnames=["x"])
+    with pytest.raises(ValueError, match="2 tracks"):
+        eh.matrix(arr3, w)
+    with pytest.raises(TypeError, match="eh.matrices"):
+        eh.matrix({"a": arr2}, w)
+    with pytest.raises(ValueError, match="not both"):
+        eh.matrix(arr2, w, "a", name="b")
+
+    # Tampered windows table
+    w_dup = pd.concat([w, w], ignore_index=True)
+    w_dup.attrs = dict(w.attrs)
+    with pytest.raises(ValueError, match="Duplicate"):
+        eh.matrix(np.ones((len(w_dup), 4)), w_dup)
+    w_bad_minus = w.assign(minus="yes")
+    with pytest.raises(ValueError, match="boolean"):
+        eh.matrix(arr2, w_bad_minus)
+
+
+def test_pymisha_gextract_matrix_matches_bins_roundtrip(misha_db):
+    pm = misha_db
+    # Mix odd and even widths, both strands, overlapping and unsorted intervals
+    regions = pd.DataFrame(
+        {
+            "chrom": ["2", "1", "1", "1"],
+            "start": [5037, 1037, 1061, 2003],
+            "end": [5052, 1052, 1071, 2018],  # 15 bp, 15 bp, 10 bp, 15 bp
+            "strand": [1, -1, 1, -1],
+        },
+        index=["r0", "r1", "r2", "r3"],
+    )
+    genome = pm.gintervals_all()
+
+    # 1) Unaligned fixed bins, asymmetric flanks, multiple expressions
+    for anchor in ("center", "start", "end"):
+        w = eh.windows(regions, upstream=200, downstream=100, bin_size=20, anchor=anchor, genome=genome)
+        b = eh.bins(regions, upstream=200, downstream=100, bin_size=20, anchor=anchor, genome=genome)
+        arr = pm.gextract_matrix(["dense_track", "dense_track * 2"], w, iterator=20)
+        vals = pm.gextract(["dense_track", "dense_track * 2"], intervals=b, iterator=b,
+                           colnames=["d", "d2"])
+        m_win = eh.matrices(arr, w, colnames=["d", "d2"])
+        m_bin = eh.matrices(vals, b)
+        for k in ("d", "d2"):
+            np.testing.assert_allclose(m_win[k].values, m_bin[k].values, equal_nan=True)
+
+    # 2) Snapped coarse grid -> stays on gextract_matrix's fast path (start % 50 == 0)
+    w_snap = eh.windows(regions, upstream=200, downstream=200, bin_size=50, snap=50, genome=genome)
+    assert (w_snap["start"] % 50 == 0).all()
+    b_snap = eh.bins(regions, upstream=200, downstream=200, bin_size=50, snap=50, genome=genome)
+    arr_snap = pm.gextract_matrix(["dense_track"], w_snap, iterator=50)  # 2D squeezed output!
+    vals_snap = pm.gextract("dense_track", intervals=b_snap, iterator=b_snap)
+    np.testing.assert_allclose(
+        eh.matrices(arr_snap, w_snap, colnames=["dense"])["dense"].values,
+        eh.matrix(vals_snap, b_snap).values,
+        equal_nan=True,
+    )
+    np.testing.assert_allclose(
+        eh.matrix(arr_snap, w_snap, name="dense").values,
+        eh.matrix(vals_snap, b_snap).values,
+        equal_nan=True,
+    )
+
+    # 3) 1 bp motif footprints: centered=True and anchor="body" (fixed 15 bp motifs)
+    w_1bp = eh.windows(
+        regions, upstream=20, downstream=20, bin_size=1, anchor="center", centered=True, genome=genome
+    )
+    b_1bp = eh.bins(
+        regions, upstream=20, downstream=20, bin_size=1, anchor="center", centered=True, genome=genome
+    )
+    arr_1bp = pm.gextract_matrix("dense_track", w_1bp, iterator=1)
+    vals_1bp = pm.gextract("dense_track", intervals=b_1bp, iterator=b_1bp)
+    np.testing.assert_allclose(
+        eh.matrix(arr_1bp, w_1bp).values, eh.matrix(vals_1bp, b_1bp).values, equal_nan=True
+    )
+
+    fixed15 = regions.loc[["r0", "r1", "r3"]]
+    w_body = eh.windows(fixed15, upstream=20, downstream=30, bin_size=1, anchor="body", genome=genome)
+    b_body = eh.bins(fixed15, upstream=20, downstream=30, bin_size=1, body_bins=15, genome=genome)
+    arr_body = pm.gextract_matrix("dense_track", w_body, iterator=1)
+    vals_body = pm.gextract("dense_track", intervals=b_body, iterator=b_body)
+    m_body = eh.matrix(arr_body, w_body, name="dense")
+    assert m_body.mode == "scale_regions" and m_body.target_bins == 15
+    np.testing.assert_allclose(
+        m_body.values, eh.matrix(vals_body, b_body).values, equal_nan=True
+    )
+
+
+def test_windows_and_bins_multiindex_and_strand_id_precedence():
+    mi = pd.MultiIndex.from_tuples([("p1", "GRE"), ("p2", "BATF")], names=["peak", "motif"])
+    regs = pd.DataFrame(
+        {"chrom": ["chr1", "chr1"], "start": [1000, 2000], "end": [1015, 2010], "strand": ["+", "-"]},
+        index=mi,
+    )
+    w = eh.windows(regs, upstream=10, downstream=10, bin_size=5)
+    arr = np.arange(8, dtype=np.float64).reshape(2, 4)
+    m_w = eh.matrix(arr, w, name="sig")
+    assert isinstance(m_w.region_index, pd.MultiIndex)
+    assert m_w.region_index.equals(mi)
+    np.testing.assert_array_equal(m_w.loc[("p2", "BATF")].values[0], [7, 6, 5, 4])
+
+    b = eh.bins(regs, upstream=10, downstream=10, bin_size=5)
+    vals = b[["chrom", "start", "end"]].assign(
+        sig=np.arange(len(b), dtype=float), intervalID=np.arange(1, len(b) + 1)
+    )
+    m_b = eh.matrix(vals, b, "sig")
+    assert isinstance(m_b.region_index, pd.MultiIndex)
+    assert m_b.region_index.equals(mi)
+
+    # Tampered non-tuple region label in MultiIndex windows is rejected cleanly
+    w_bad = w.assign(region=["not_a_tuple", "bad"])
+    with pytest.raises(ValueError, match="not in its layout"):
+        eh.matrix(arr, w_bad)
+
+    # When id= is passed, strand Series aligns by region_ids BEFORE regions.index
+    regs_id = pd.DataFrame(
+        {
+            "chrom": ["chr1"] * 3,
+            "start": [1000, 2000, 3000],
+            "end": [1010, 2010, 3010],
+            "rid": [2, 0, 1],
+        },
+        index=[0, 1, 2],
+    )
+    strand_by_rid = pd.Series(["-", "+", "-"], index=[0, 1, 2])
+    w_id = eh.windows(regs_id, upstream=20, downstream=20, bin_size=10, id="rid", strand=strand_by_rid)
+    # rid=2 -> "-", rid=0 -> "-", rid=1 -> "+"
+    assert w_id["minus"].tolist() == [True, True, False]
+
+    # Empty 3D array with all-oob windows and non-DataFrame layout rejection
+    w_oob = eh.windows(
+        pd.DataFrame({"chrom": ["chr1"], "start": [5], "end": [15]}, index=["z"]),
+        upstream=50,
+        downstream=50,
+        bin_size=10,
+    )
+    m_oob = eh.matrices(np.empty((0, 10, 2)), w_oob, colnames=["a", "b"])
+    assert set(m_oob) == {"a", "b"} and np.isnan(m_oob["a"].values).all()
+    with pytest.raises(TypeError, match="DataFrame"):
+        eh.matrices(arr, {"not": "a df"}, colnames=["x"])  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="DataFrame"):
+        eh.matrix(arr, "not_a_df")  # type: ignore[arg-type]
 

@@ -1,12 +1,13 @@
 """Enriched heatmaps from pandas DataFrames, drawn on matplotlib axes.
 
-The data path is plain tables: :func:`bins` makes one row per bin, pymisha's
-``gextract`` (or :func:`read_bigwig`) fills a value per bin, :func:`matrices` pivots
-the result. Drawing functions have the shape ``fn(matrix, ax, rows, **style)``, where
-``rows`` (from :func:`arrange`) is the one object that keeps every panel aligned.
+The data path is plain tables: :func:`windows` (one row per region, for
+``pymisha.gextract_matrix``) or :func:`bins` (one row per bin, for ``pymisha.gextract``,
+scale-regions, or :func:`read_bigwig`), followed by :func:`matrices` / :func:`matrix`.
+Drawing functions have the shape ``fn(data, ax, rows, **style)``, where ``rows`` (from
+:func:`arrange`) is the one object that keeps every panel aligned.
 """
 
-from enriched_heatmap._bins import bins, matrices, matrix
+from enriched_heatmap._bins import bins, matrices, matrix, windows
 from enriched_heatmap._matrix import NormalizedMatrix
 from enriched_heatmap.bigwig import read_bigwig
 from enriched_heatmap.datasets import example_genome, example_peaks, example_values
@@ -54,4 +55,5 @@ __all__ = [
     "profile",
     "read_bigwig",
     "score",
+    "windows",
 ]

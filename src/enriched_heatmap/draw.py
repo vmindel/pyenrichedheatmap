@@ -287,19 +287,20 @@ def _xaxis(
 ) -> None:
     x0, x1 = mat.x_extent
     ax.set_xlim(x0, x1)
-    pos, lab = mat.default_xticks(anchor_labels=labels)
-    ax.set_xticks(pos, lab)
+    if ticks or labels is not None:
+        pos, lab = mat.default_xticks(anchor_labels=labels)
+        ax.set_xticks(pos, lab)
+        # Edge labels point inwards so neighbouring columns do not collide.
+        tl = ax.get_xticklabels()
+        if len(tl) > 1:
+            # Centred matrices put the flank ticks on the outer bin centres, half a bin inside.
+            slack = mat.bin_size / 2.0 if getattr(mat, "centered", False) else 0.0
+            if pos[0] <= x0 + slack:
+                tl[0].set_horizontalalignment("left")
+            if pos[-1] >= x1 - slack:
+                tl[-1].set_horizontalalignment("right")
     # Hide rather than clear: a profile shares its x-axis with the heatmap below.
     ax.tick_params(axis="x", labelsize=7, length=2 if ticks else 0, labelbottom=ticks)
-    # Edge labels point inwards so neighbouring columns do not collide.
-    tl = ax.get_xticklabels()
-    if len(tl) > 1:
-        # Centred matrices put the flank ticks on the outer bin centres, half a bin inside.
-        slack = mat.bin_size / 2.0 if getattr(mat, "centered", False) else 0.0
-        if pos[0] <= x0 + slack:
-            tl[0].set_horizontalalignment("left")
-        if pos[-1] >= x1 - slack:
-            tl[-1].set_horizontalalignment("right")
     if guides:
         for g in mat.guide_positions():
             ax.axvline(g, **_GUIDE)
@@ -450,6 +451,7 @@ def profile(
     legend: bool = False,
     guides: bool = True,
     xticks: bool = False,
+    anchor_labels: str | tuple[str, str] | None = None,
     title: str | None = None,
 ) -> Axes:
     """Draw the average profile over regions (the metaplot above a heatmap).
@@ -512,7 +514,7 @@ def profile(
     for side in ("top", "right"):
         ax.spines[side].set_visible(False)
     ax.tick_params(axis="y", labelsize=7, length=2)
-    _xaxis(mat, ax, None, guides, xticks)
+    _xaxis(mat, ax, anchor_labels, guides, xticks)
     if ylim is not None:
         ax.set_ylim(*ylim)
     if legend and len(parts) > 1:

@@ -595,3 +595,42 @@ def test_plot_annotation_palettes_follow_labels_and_kinds():
         eh.plot(a, annotations={"cl": codes}, annotation_kind="bar", pyplot=False)
     with pytest.raises(KeyError):
         eh.plot(a, annotations={"cl": codes}, annotation_kind={"typo": "numeric"}, pyplot=False)
+
+
+def test_plot_anchor_labels():
+    a = _mat()
+    b = eh.NormalizedMatrix(
+        np.ones((40, 25)),
+        region_index=a.region_index,
+        mode="scale_regions",
+        upstream=10,
+        downstream=10,
+        bin_size=1,
+        target_bins=5,
+        name="motif",
+    )
+    fig, grid = eh.plot(
+        {"sig": a, "motif": b},
+        anchor_labels={"sig": "TSS", "motif": ("5'", "3'")},
+        pyplot=False,
+    )
+    assert [t.get_text() for t in grid.heatmap[0].get_xticklabels()] == ["-500 bp", "TSS", "+500 bp"]
+    assert [t.get_text() for t in grid.heatmap[1].get_xticklabels()] == [
+        "-10 bp",
+        "5'",
+        "3'",
+        "+10 bp",
+    ]
+    with pytest.raises(KeyError, match="anchor_labels"):
+        eh.plot({"sig": a}, anchor_labels={"typo": "TSS"}, pyplot=False)
+
+    # Drawing profile() after heatmap() on a shared-x figure preserves heatmap's anchor_labels
+    fig2, grid2 = eh.figure([2.0], pyplot=False)
+    eh.heatmap(a, grid2.heatmap[0], anchor_labels="Summit")
+    assert grid2.profile[0] is not None
+    eh.profile(a, grid2.profile[0])
+    assert [t.get_text() for t in grid2.heatmap[0].get_xticklabels()] == [
+        "-500 bp",
+        "Summit",
+        "+500 bp",
+    ]

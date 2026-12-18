@@ -6,18 +6,22 @@ description: Use for any task involving the pyenrichedheatmap library (import en
 # pyenrichedheatmap
 
 Builds region x bin matrices from plain tables and draws them on matplotlib
-axes. The data path is `eh.bins` (one row per bin) -> any extraction that
-returns one value per bin (`pymisha.gextract(..., intervals=b, iterator=b)`,
-`eh.read_bigwig`) -> `eh.matrices`. Drawing functions have the shape
-`fn(data, ax, rows, **style)`; `rows` from `eh.arrange` is the one object that
-aligns every panel. This file only routes; read the file for the task first.
+axes. For fixed-width reference-point heatmaps and 1 bp motif footprints with
+pymisha, the data path is `eh.windows` (one row per region) ->
+`pymisha.gextract_matrix(exprs, w, iterator=bin_size)` -> `eh.matrices(arr, w,
+colnames=...)`. For variable-width scale-regions (`body_bins=`) or bigWig files,
+use `eh.bins` (one row per bin) -> `pymisha.gextract(..., intervals=b,
+iterator=b)` / `eh.read_bigwig` -> `eh.matrices(vals, b)`. Drawing functions
+have the shape `fn(data, ax, rows, **style)`; `rows` from `eh.arrange` is the
+one object that aligns every panel. This file only routes; read the file for the
+task first.
 
 ## Task to reference file
 
 | task | read |
 |---|---|
-| **regions to matrices**: `eh.bins` anchors, strand, scale-regions, chromosome edges, `eh.matrices`, `eh.read_bigwig`, matrix transforms | `references/data-path.md` |
-| **pymisha**: gextract with a bin table, several expressions, virtual tracks for sum/max, NA fill, why not `iterator=<int>` | `references/pymisha.md` |
+| **regions to matrices**: `eh.windows` & `eh.bins`, anchors (incl. 1 bp motif footprints & `anchor="body"`), strand, scale-regions, chromosome edges, `eh.matrices`, `eh.read_bigwig`, matrix transforms | `references/data-path.md` |
+| **pymisha**: `eh.windows` + `gextract_matrix` (primary), 1 bp motif footprints, `snap=`, virtual tracks, when to use `eh.bins` + `gextract` | `references/pymisha.md` |
 | **row order and splits**: `eh.arrange`, `eh.score`, `eh.kmeans`, `eh.hclust`, groups from a table column | `references/ordering.md` |
 | **drawing and layout**: `eh.heatmap`, `eh.profile`, `eh.annotation`, `eh.figure`, `eh.plot`, shared and diverging scales, downsampling, saving | `references/figures.md` |
 | **coming from R** EnrichedHeatmap / ComplexHeatmap | `references/from-r.md` |

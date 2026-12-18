@@ -1,5 +1,7 @@
 # Regions to matrices
 
+::: enriched_heatmap.windows
+
 ::: enriched_heatmap.bins
 
 ::: enriched_heatmap.matrices
